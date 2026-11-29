@@ -3,7 +3,7 @@ import type { Effect } from '../engine';
 import { SPECTRUM_BANDS } from '../audioFeatures';
 import { createLogo, createSparks } from './common';
 
-/** Neon Ring – kruhové spektrum (zrcadlené) kolem loga ZažijVR, na beat jiskry */
+/** Neon Ring – kruhové spektrum (zrcadlené) kolem loga Zažij VR, na beat jiskry */
 export function createRing(): Effect {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x03020d);

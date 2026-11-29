@@ -2,7 +2,7 @@ import { BODY_PATHS, CORE, CYAN, HEAD_3Q, HEAD_PIVOT, PINK } from './gridMascot'
 
 const BEAT_S = 0.5; // 120 BPM
 
-// Tloušťka čar podle ilustrací ZažijVR (02-ilustrace): čára ≈ 1,4 % výšky kresby, světlé jádro 0,36× čáry,
+// Tloušťka čar podle ilustrací Zažij VR (02-ilustrace): čára ≈ 1,4 % výšky kresby, světlé jádro 0,36× čáry,
 // záře ≈ 1,9× čáry (drop-shadow). Dřív byl panáček GRIDu kreslený skoro dvakrát silněji.
 const W = 3.4;
 const CORE_W = W * 0.36;

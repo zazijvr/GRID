@@ -330,7 +330,7 @@ function App() {
     else window.close();
   };
 
-  // Logo v titulku → web ZažijVR (v aplikaci přes Rust – jen tahle pevná adresa)
+  // Logo v titulku → web Zažij VR (v aplikaci přes Rust – jen tahle pevná adresa)
   const openWebsite = () => {
     if (isAndroidApp()) openWebsiteAndroid();
     else if (isTauri()) import('@tauri-apps/api/core').then(({ invoke }) => invoke('open_website')).catch((e) => console.warn('Web se nepodařilo otevřít', e));
@@ -464,7 +464,7 @@ function App() {
                 type="button"
                 onClick={openWebsite}
                 title="zazijvr.cz"
-                aria-label="Otevřít web ZažijVR"
+                aria-label="Otevřít web Zažij VR"
                 className="pointer-events-auto hover:scale-105 active:scale-95 transition-transform"
               >
                 <img src="/logo.png" alt="Zažij VR" className="grid-neon-logo h-6 object-contain" draggable={false} />
@@ -496,7 +496,7 @@ function App() {
         {/* Telefon: titulek okna není – logo s odkazem na zazijvr.cz nahoře */}
         {isMobile && (
           <div className="shrink-0 flex justify-center pt-3 pb-1">
-            <button type="button" onClick={openWebsite} aria-label="Otevřít web ZažijVR" className="active:scale-95 transition-transform">
+            <button type="button" onClick={openWebsite} aria-label="Otevřít web Zažij VR" className="active:scale-95 transition-transform">
               <img src="/logo.png" alt="Zažij VR" className="grid-neon-logo h-7 object-contain" draggable={false} />
             </button>
           </div>

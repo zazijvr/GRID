@@ -89,7 +89,7 @@ def feature_graphic():
     head = icon.place(icon.render(icon.svg(glow=True), S * 2), S * 2, scale=0.92).resize((S, S), Image.LANCZOS)
     img.alpha_composite(head, (40, 5))
 
-    # GRID + podtitul + logo ZažijVR
+    # GRID + podtitul + logo Zažij VR
     title_font = ImageFont.truetype(FONT_BLACK, 132)
     sp = 30
     tx = 488

@@ -1,5 +1,5 @@
 // GRID nepotřebuje skoro žádné vlastní příkazy – přehrávání běží ve webové části, okno se ovládá
-// přes oprávnění v capabilities/default.json. Vlastní příkazy: otevřít web ZažijVR a stránku s vydáními
+// přes oprávnění v capabilities/default.json. Vlastní příkazy: otevřít web Zažij VR a stránku s vydáními
 // (pevné adresy – stránka nemůže nechat otevřít nic jiného) a aktualizace na počítači (updater.rs).
 
 #[cfg(desktop)]

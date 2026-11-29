@@ -4,7 +4,7 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import type { AudioFeatures } from '../audioFeatures';
 
-// Společné prvky neonových efektů: logo ZažijVR, jiskry na beat, silné neonové čáry.
+// Společné prvky neonových efektů: logo Zažij VR, jiskry na beat, silné neonové čáry.
 
 /** Úroveň pásma pro efekty: 35 % skutečná hlasitost (ticho zůstane klidné) + 65 % vyrovnaná
  *  dynamika (výrazný pohyb i u hlasité, zkomprimované hudby) */

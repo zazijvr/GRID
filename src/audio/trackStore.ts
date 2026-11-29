@@ -23,7 +23,9 @@ const BUILTIN_FILES: Array<[slug: string, name: string]> = [
   ['midnight-focus', 'Midnight Focus'],
 ];
 export const BUILTIN_TRACKS: TrackMeta[] = BUILTIN_FILES.map(([slug, name]) => ({ id: BUILTIN_PREFIX + slug, name }));
-export const BUILTIN_PLAYLIST_NAME = 'ZažijVR GRID';
+export const BUILTIN_PLAYLIST_NAME = 'Zažij VR GRID';
+/** Dřívější název přibaleného playlistu (do 29. 11. 2026) – při spuštění se přejmenuje */
+export const LEGACY_PLAYLIST_NAME = 'ZažijVR GRID';
 /** Výchozí skladba budíku a záložní skladba pro rádio */
 export const WAKE_UP_TRACK = BUILTIN_TRACKS[0];
 const isBuiltin = (id: string) => id.startsWith(BUILTIN_PREFIX);

@@ -130,7 +130,7 @@ export function MobileLayout(p: MobileLayoutProps) {
   };
 
   const logo = (
-    <button type="button" onClick={p.onOpenWebsite} aria-label="Otevřít web ZažijVR" className="p-1.5 active:scale-95">
+    <button type="button" onClick={p.onOpenWebsite} aria-label="Otevřít web Zažij VR" className="p-1.5 active:scale-95">
       <img src="/logo.png" alt="Zažij VR" className="grid-neon-logo h-7 object-contain" draggable={false} />
     </button>
   );

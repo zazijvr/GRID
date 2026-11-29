@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { ensureAudioGraph, fadeOut, getAudioGraph, muteNow, restoreVolume, setGraphVolume, waitForDrain } from '../audio/audioGraph';
 import {
-  BUILTIN_PLAYLIST_NAME, BUILTIN_TRACKS, deleteBlobs, getBlob, loadPlaylist, loadSavedPlaylists, playableUrl, putBlobs, releaseUrl, saveOrder, writeSavedPlaylists,
+  BUILTIN_PLAYLIST_NAME, BUILTIN_TRACKS, LEGACY_PLAYLIST_NAME, deleteBlobs, getBlob, loadPlaylist, loadSavedPlaylists, playableUrl, putBlobs, releaseUrl, saveOrder, writeSavedPlaylists,
   type SavedPlaylist, type TrackMeta,
 } from '../audio/trackStore';
 
@@ -86,7 +86,7 @@ export function useAudioPlayer() {
   }, []);
 
   // Playlist z minula + uložené playlisty. Poprvé (i po aktualizaci na verzi s přibalenými skladbami)
-  // přibude uložený playlist „ZažijVR GRID“ a prázdná fronta dostane přibalené skladby.
+  // přibude uložený playlist „Zažij VR GRID“ a prázdná fronta dostane přibalené skladby.
   useEffect(() => {
     let seeded = true;
     try {
@@ -94,6 +94,12 @@ export function useAudioPlayer() {
       localStorage.setItem(BUILTIN_SEEDED_KEY, '1'); // hned – dvojí spuštění efektu (StrictMode) nepřidá dvakrát
     } catch { /* bez úložiště nic nepřidávat */ }
     Promise.all([loadPlaylist(), loadSavedPlaylists()]).then(([saved, list]) => {
+      // Přejmenování značky (ZažijVR → Zažij VR): přibalený playlist z dřívějška dostane nový název
+      if (list.some((p) => p.name === LEGACY_PLAYLIST_NAME) && !list.some((p) => p.name.toLowerCase() === BUILTIN_PLAYLIST_NAME.toLowerCase())) {
+        list = list.map((p) => (p.name === LEGACY_PLAYLIST_NAME ? { ...p, name: BUILTIN_PLAYLIST_NAME } : p));
+        writeSavedPlaylists(list).catch((e) => console.warn('Playlist se nepodařilo uložit', e));
+        setCurrentPlaylistName((n) => (n === LEGACY_PLAYLIST_NAME ? BUILTIN_PLAYLIST_NAME : n));
+      }
       if (!seeded) {
         if (!list.some((p) => p.name.toLowerCase() === BUILTIN_PLAYLIST_NAME.toLowerCase())) {
           list = [...list, { id: crypto.randomUUID(), name: BUILTIN_PLAYLIST_NAME, tracks: BUILTIN_TRACKS.map((t) => ({ ...t })), updatedAt: Date.now() }];
@@ -110,7 +116,10 @@ export function useAudioPlayer() {
       if (saved.length > 0) commitTracks(saved);
       setIsLoaded(true);
     });
-    try { setCurrentPlaylistName(localStorage.getItem('zvr-grid-current-playlist')); } catch { /* jen se nezapamatuje */ }
+    try {
+      const n = localStorage.getItem('zvr-grid-current-playlist');
+      setCurrentPlaylistName(n === LEGACY_PLAYLIST_NAME ? BUILTIN_PLAYLIST_NAME : n);
+    } catch { /* jen se nezapamatuje */ }
   }, [commitTracks]);
 
   useEffect(() => {

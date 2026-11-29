@@ -2,7 +2,7 @@
 // (scripts/gen-android-icon.mjs je vykreslí do PNG). Souřadnice ve viewBoxu 0 0 256 256.
 // Hlava (head) se v animaci kývá kolem krku – bod HEAD_PIVOT.
 
-// Firemní barvy ilustrací ZažijVR: čára neon #01daf6, světlé jádro #d2fdff.
+// Firemní barvy ilustrací Zažij VR: čára neon #01daf6, světlé jádro #d2fdff.
 // Ilustrace jsou jednobarevné (rozhodnutí 2026-11-23) → akcent mušlí je taky neon, ne růžový.
 export const CYAN = '#01daf6';
 export const CORE = '#d2fdff';

@@ -163,7 +163,7 @@ export function SplashScreen({ onDone }: { onDone: () => void }) {
       >
         GRID
       </div>
-      {/* Oficiální logo ZažijVR pod názvem */}
+      {/* Oficiální logo Zažij VR pod názvem */}
       <div
         className="absolute left-0 right-0 flex justify-center"
         style={{ top: 'calc(42% + 43vmin + 46px)', animation: 'grid-logo-in .9s ease-out .7s both' }}

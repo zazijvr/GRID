@@ -1,6 +1,6 @@
 # Zažij VR GRID
 
-Hudební přehrávač ZažijVR (Tauri 2 + React + TypeScript) pro Linux, Windows a Android:
+Hudební přehrávač Zažij VR (Tauri 2 + React + TypeScript) pro Linux, Windows a Android:
 playlist, 10pásmový ekvalizér s presety a 3D Visualizer Studio.
 
 ## Vývoj

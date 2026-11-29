@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Firemní barvy ZažijVR (stejné jako web, poukazy a 00-PREHLED v ZazijVR-grafika):
+/* Firemní barvy Zažij VR (stejné jako web, poukazy a 00-PREHLED v ZazijVR-grafika):
    neon #01daf6 = hlavní, růžová #e425a5 = jen doplněk, pozadí #061026, karty #0b1733, zvýraznění #152e50.
    Paleta Tailwindu je přemapovaná, takže stávající třídy (cyan-*, pink-*, slate-*) mají barvy značky;
    fialová se nepoužívá (purple-* = odstíny neonu). Efekty vizualizéru (src/visualizer) mají vlastní barvy – beze změny. */
@@ -78,7 +78,7 @@ html.opaque-window body {
   background: rgba(1,218,246, 0.5);
 }
 
-/* Logo ZažijVR: občas neonově problikne a rozzáří se (stejně jako v Moje Káře) */
+/* Logo Zažij VR: občas neonově problikne a rozzáří se (stejně jako v Moje Káře) */
 @keyframes grid-neon-blink {
   0%, 12%, 100% { opacity: 0.85; filter: drop-shadow(0 0 0 transparent); }
   1%   { opacity: 0.25; }

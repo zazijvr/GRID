@@ -21,7 +21,7 @@ import kotlin.random.Random
  * Zvonicí obrazovka budíku: stejná scéna jako úvodní animace GRIDu (SplashScreen.tsx) –
  * panáček se sluchátky kývá hlavou do rytmu 120 BPM, kolem něj neonové kruhové spektrum,
  * které na každou dobu pulzne a vystřelí jiskry. Tvary panáčka = src/mascot/gridMascot.ts (HEAD_3Q),
- * pohyb = DancingMascot.tsx (grid-dm-nod). Barvy ZažijVR: neon #01daf6 → růžová #e425a5.
+ * pohyb = DancingMascot.tsx (grid-dm-nod). Barvy Zažij VR: neon #01daf6 → růžová #e425a5.
  */
 class AlarmMascotView(context: Context) : View(context) {
 
