@@ -8,7 +8,16 @@
 export interface TrackMeta {
   id: string;
   name: string;
+  /** Video (jen počítač): cesta k souboru – soubor se do aplikace nekopíruje (src/video/media.ts) */
+  path?: string;
 }
+
+/** Jen uložitelné údaje skladby (bez dalších polí) */
+export const trackMeta = ({ id, name, path }: TrackMeta): TrackMeta => (path ? { id, name, path } : { id, name });
+const validTrack = (t: unknown): t is TrackMeta => {
+  const x = t as TrackMeta | null;
+  return typeof x?.id === 'string' && typeof x?.name === 'string' && (x.path === undefined || typeof x.path === 'string');
+};
 
 /**
  * Skladby přibalené k aplikaci (public/audio) – v IndexedDB se neukládají, načítají se z aplikace.
@@ -118,7 +127,7 @@ export async function loadPlaylist(): Promise<TrackMeta[]> {
     const db = await openDB();
     const order = await request(db.transaction(META_STORE, 'readonly').objectStore(META_STORE).get(ORDER_KEY));
     if (Array.isArray(order)) {
-      return order.filter((t): t is TrackMeta => typeof t?.id === 'string' && typeof t?.name === 'string');
+      return order.filter(validTrack).map(trackMeta);
     }
     return (await migrateLegacy(db)) ?? [];
   } catch (e) {
@@ -132,7 +141,7 @@ export async function saveOrder(tracks: TrackMeta[]) {
   try {
     const db = await openDB();
     const tx = db.transaction(META_STORE, 'readwrite');
-    tx.objectStore(META_STORE).put(tracks.map(({ id, name }) => ({ id, name })), ORDER_KEY);
+    tx.objectStore(META_STORE).put(tracks.map(trackMeta), ORDER_KEY);
     await done(tx);
   } catch (e) {
     console.warn('Playlist se nepodařilo uložit', e);
@@ -159,7 +168,7 @@ export async function loadSavedPlaylists(): Promise<SavedPlaylist[]> {
         id: p.id,
         name: p.name.slice(0, 80),
         updatedAt: Number(p.updatedAt) || 0,
-        tracks: p.tracks.filter((t: TrackMeta) => typeof t?.id === 'string' && typeof t?.name === 'string'),
+        tracks: p.tracks.filter(validTrack).map(trackMeta),
       }));
   } catch (e) {
     console.warn('Playlisty se nepodařilo načíst', e);

@@ -1,21 +1,28 @@
 // Počítač: skladby otevřené ze systému (správce souborů „Otevřít v GRID“, GRID jako výchozí přehrávač).
 // Cesty posílá nativní část (open_files.rs): při startu je vrátí take_open_files, z dalších spuštění
 // přijdou událostí. Více událostí rychle za sebou (Windows spouští program pro každý soubor zvlášť)
-// se spojí do jednoho otevření.
+// se spojí do jednoho otevření. Videa se nečtou – předá se jen cesta (přehrávají se přímo ze souboru).
+import type { MediaInput } from '../hooks/useAudioPlayer';
+import { videoInput } from '../video/media';
+
 const OPEN_EVENT = 'grid://open-files';
 const MERGE_MS = 400;
 
-interface OpenedFile { path: string; name: string }
+interface OpenedFile { path: string; name: string; video: boolean }
 
 const MIME: Record<string, string> = {
   mp3: 'audio/mpeg', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg',
   m4a: 'audio/mp4', aac: 'audio/aac', wma: 'audio/x-ms-wma', weba: 'audio/webm', webm: 'audio/webm',
 };
 
-async function readFiles(list: OpenedFile[]): Promise<File[]> {
+async function readFiles(list: OpenedFile[]): Promise<MediaInput[]> {
   const { invoke } = await import('@tauri-apps/api/core');
-  const files: File[] = [];
+  const files: MediaInput[] = [];
   for (const f of list) {
+    if (f.video) {
+      files.push(videoInput(f.path));
+      continue;
+    }
     try {
       const buf = await invoke<ArrayBuffer>('read_open_file', { path: f.path });
       const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
@@ -28,7 +35,7 @@ async function readFiles(list: OpenedFile[]): Promise<File[]> {
 }
 
 /** Zavolá onOpen se soubory ze startu i z dalších otevření; vrací odhlášení */
-export function watchOpenedFiles(onOpen: (files: File[]) => void): () => void {
+export function watchOpenedFiles(onOpen: (files: MediaInput[]) => void): () => void {
   let stopped = false;
   let unlisten: (() => void) | null = null;
   let batch: OpenedFile[] = [];

@@ -2,7 +2,8 @@
 // - Cesty přicházejí v argumentech programu: při startu (take_open_files) i z dalšího spuštění –
 //   to se díky single-instance neotevře podruhé, jen pošle cesty běžícímu GRIDu (událost OPEN_EVENT).
 // - Stránka smí přečíst jen soubory, které takhle přišly ze systému (ALLOWED) – jiné cesty odmítne.
-// - Složka v argumentu = zvukové soubory přímo v ní (bez podsložek), seřazené podle názvu.
+// - Složka v argumentu = zvukové soubory a videa přímo v ní (bez podsložek), seřazené podle názvu.
+// - Videa se nečtou do paměti (read_open_file je odmítne) – stránka je přehraje přes media_server.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ const MAX_FILES: usize = 500;
 pub struct OpenedFile {
     path: String,
     name: String,
+    video: bool,
 }
 
 #[derive(Default)]
@@ -34,6 +36,11 @@ fn is_audio(p: &Path) -> bool {
         .and_then(|e| e.to_str())
         .map(|e| AUDIO_EXT.contains(&e.to_ascii_lowercase().as_str()))
         .unwrap_or(false)
+}
+
+/// Zvuk nebo video (.webm bere jako video – může mít obojí, video přehrávač zvládne i samotný zvuk)
+fn is_media(p: &Path) -> bool {
+    is_audio(p) || crate::media_server::is_video(p)
 }
 
 /// file:///home/a%20b.mp3 → /home/a b.mp3 (správce souborů může poslat adresu místo cesty)
@@ -78,11 +85,11 @@ fn audio_paths(args: &[String], cwd: &Path) -> Vec<PathBuf> {
         let p = if p.is_absolute() { p } else { cwd.join(p) };
         if p.is_dir() {
             let mut inside: Vec<PathBuf> = std::fs::read_dir(&p)
-                .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|f| f.is_file() && is_audio(f)).collect())
+                .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|f| f.is_file() && is_media(f)).collect())
                 .unwrap_or_default();
             inside.sort_by_key(|f| f.file_name().map(|n| n.to_string_lossy().to_lowercase()));
             out.extend(inside);
-        } else if p.is_file() && is_audio(&p) {
+        } else if p.is_file() && is_media(&p) {
             out.push(p);
         }
         if out.len() >= MAX_FILES {
@@ -101,8 +108,11 @@ fn register(state: &OpenFiles, paths: Vec<PathBuf>) -> Vec<OpenedFile> {
             let p = p.canonicalize().unwrap_or(p);
             let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let path = p.to_string_lossy().to_string();
-            allowed.insert(p);
-            OpenedFile { path, name }
+            let video = crate::media_server::is_video(&p);
+            if !video {
+                allowed.insert(p);
+            }
+            OpenedFile { path, name, video }
         })
         .collect()
 }
@@ -150,7 +160,7 @@ pub async fn read_open_file(path: String, state: tauri::State<'_, OpenFiles>) ->
 
 /// Typy souborů pro zástupce v menu (stejné jako v install-linux.sh)
 #[cfg(target_os = "linux")]
-const DESKTOP_MIME: &str = "audio/mpeg;audio/mp3;audio/x-mp3;audio/x-mpeg;audio/flac;audio/x-flac;audio/ogg;audio/vorbis;audio/x-vorbis;audio/x-vorbis+ogg;audio/opus;audio/x-opus+ogg;audio/wav;audio/x-wav;audio/vnd.wave;audio/mp4;audio/x-m4a;audio/aac;audio/x-aac;audio/webm;audio/x-ms-wma;";
+const DESKTOP_MIME: &str = "audio/mpeg;audio/mp3;audio/x-mp3;audio/x-mpeg;audio/flac;audio/x-flac;audio/ogg;audio/vorbis;audio/x-vorbis;audio/x-vorbis+ogg;audio/opus;audio/x-opus+ogg;audio/wav;audio/x-wav;audio/vnd.wave;audio/mp4;audio/x-m4a;audio/aac;audio/x-aac;audio/webm;audio/x-ms-wma;video/mp4;video/x-m4v;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/avi;video/x-ms-wmv;video/x-ms-asf;video/x-flv;video/mpeg;video/mp2t;video/3gpp;video/ogg;video/x-ogm+ogg;video/dv;";
 
 /// Linux, instalace přes install-linux.sh: starší zástupce (~/.local/share/applications/zvr-grid.desktop)
 /// neměl typy souborů ani %F – systém pak hlásil, že GRID typ neumí, a spouštěl ho pro každý soubor zvlášť
@@ -169,16 +179,19 @@ pub fn fix_desktop_entry() {
     let file = dir.join("zvr-grid.desktop");
     let Ok(text) = std::fs::read_to_string(&file) else { return };
 
+    // Zástupce na jiný program – nesahat
+    let Some(exec) = text.lines().find_map(|l| l.strip_prefix("Exec=")) else { return };
+    let target = exec.trim().trim_end_matches("%F").trim().trim_matches('"');
+    if Path::new(target) != exe {
+        return;
+    }
+
     let mut changed = false;
     let mut has_mime = false;
     let mut lines: Vec<String> = Vec::new();
     for line in text.lines() {
         if let Some(cmd) = line.strip_prefix("Exec=") {
-            let target = cmd.trim().trim_matches('"');
             if !cmd.contains('%') {
-                if Path::new(target) != exe {
-                    return; // zástupce na jiný program – nesahat
-                }
                 lines.push(format!("Exec=\"{target}\" %F"));
                 changed = true;
                 continue;
@@ -186,6 +199,12 @@ pub fn fix_desktop_entry() {
         }
         if line.starts_with("MimeType=") {
             has_mime = true;
+            // Starší seznam (jen zvuk) → doplnit videa
+            if line != format!("MimeType={DESKTOP_MIME}") {
+                lines.push(format!("MimeType={DESKTOP_MIME}"));
+                changed = true;
+                continue;
+            }
         }
         lines.push(line.to_string());
     }
@@ -216,11 +235,11 @@ mod tests {
         assert_eq!(from_uri("/home/a.mp3"), None);
         let dir = std::env::temp_dir().join("grid-open-test");
         let _ = std::fs::create_dir_all(&dir);
-        for f in ["b.MP3", "a.flac", "x.txt"] {
+        for f in ["b.MP3", "a.flac", "x.txt", "c.mkv"] {
             std::fs::write(dir.join(f), b"").unwrap();
         }
         let got = audio_paths(&[dir.to_string_lossy().into(), "--flag".into(), "x.txt".into()], &dir);
-        assert_eq!(got, vec![dir.join("a.flac"), dir.join("b.MP3")]);
+        assert_eq!(got, vec![dir.join("a.flac"), dir.join("b.MP3"), dir.join("c.mkv")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

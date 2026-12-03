@@ -1,12 +1,24 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { ensureAudioGraph, fadeOut, getAudioGraph, muteNow, restoreVolume, setGraphVolume, waitForDrain } from '../audio/audioGraph';
 import {
-  BUILTIN_PLAYLIST_NAME, BUILTIN_TRACKS, LEGACY_PLAYLIST_NAME, deleteBlobs, getBlob, loadPlaylist, loadSavedPlaylists, playableUrl, putBlobs, releaseUrl, saveOrder, writeSavedPlaylists,
+  BUILTIN_PLAYLIST_NAME, BUILTIN_TRACKS, LEGACY_PLAYLIST_NAME, deleteBlobs, getBlob, loadPlaylist, loadSavedPlaylists, playableUrl, putBlobs, releaseUrl, saveOrder, trackMeta, usesDataUrl, writeSavedPlaylists,
   type SavedPlaylist, type TrackMeta,
 } from '../audio/trackStore';
+import { displayName, openVideo, preferStream, type MediaInfo, type VideoInput } from '../video/media';
 
 export type Track = TrackMeta;
 export type RepeatMode = 'none' | 'all' | 'one';
+/** Soubor (zvuk – uloží se do aplikace) nebo video (jen cesta) */
+export type MediaInput = File | VideoInput;
+/** Stav videa pro obrazovku přehrávače */
+export type VideoStatus = { state: 'idle' | 'loading' | 'converting' } | { state: 'error'; message: string };
+
+/**
+ * Video a ekvalizér: WebKitGTK (Linux) posílá zvuk do Web Audio ~1 s napřed před obrazem – s ekvalizérem
+ * by zvuk zaostával za obrazem. Video na Linuxu proto hraje mimo ekvalizér (hlasitost přímo na prvku).
+ * Chromium (Windows) zpoždění nemá → video jde přes ekvalizér jako hudba.
+ */
+const VIDEO_GRAPH = !usesDataUrl;
 
 // Jen zvukové soubory (playlisty .m3u/.pls nejsou zvuk – přehrát je nejde)
 const AUDIO_EXT = /\.(wav|mp3|flac|ogg|oga|opus|m4a|aac|wma|weba|webm)$/i;
@@ -35,6 +47,13 @@ const FADE_MS = 55;
 
 export function useAudioPlayer() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  /** Počítač: přehrávač videí (skladby s cestou); hudba dál hraje v audioRef */
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [videoStatus, setVideoStatus] = useState<VideoStatus>({ state: 'idle' });
+  /** Aktuální video: adresy a jestli hraje převod (pak je pozice = offset + currentTime) */
+  const streamRef = useRef<{ info: MediaInfo; path: string; offset: number; streaming: boolean } | null>(null);
+  /** Uživatel chce, aby hrálo (po přepnutí na převod se má přehrávání obnovit) */
+  const wantPlayRef = useRef(false);
 
   const [tracks, setTracks] = useState<Track[]>([]);
   const [currentIndex, setCurrentIndex] = useState(-1);
@@ -73,6 +92,39 @@ export function useAudioPlayer() {
   const switchPauseRef = useRef(false);
 
   useEffect(() => { repeatModeRef.current = repeatMode; }, [repeatMode]);
+
+  /** Prvek, který hraje danou skladbu (video, nebo hudba) */
+  const elFor = useCallback((t: Track | undefined): HTMLMediaElement | null => (t?.path ? videoRef.current : audioRef.current), []);
+  const activeEl = useCallback(() => elFor(tracksRef.current[currentIndexRef.current]), [elFor]);
+  /** Zvukový graf prvku (video na Linuxu žádný – viz VIDEO_GRAPH) */
+  const graphFor = useCallback((el: HTMLMediaElement, create: boolean) => {
+    if (el === videoRef.current && !VIDEO_GRAPH) return null;
+    return create ? ensureAudioGraph(el) : getAudioGraph(el);
+  }, []);
+  const streaming = (el: HTMLMediaElement | null) => !!el && el === videoRef.current && !!streamRef.current?.streaming;
+  /** Pozice v souboru (převod začíná od offsetu) */
+  const elTime = (el: HTMLMediaElement) => (streaming(el) ? streamRef.current!.offset : 0) + el.currentTime;
+
+  /** Video: přepne na převod přes FFmpeg od dané sekundy (formát, který prohlížeč neumí, nebo přeskočení v převodu) */
+  const startStream = useCallback((at: number) => {
+    const v = videoRef.current;
+    const s = streamRef.current;
+    if (!v || !s) return;
+    if (!s.info.streamUrl) {
+      setVideoStatus({ state: 'error', message: 'Tenhle formát videa nejde přehrát. Pro převod je potřeba FFmpeg.' });
+      setIsPlaying(false);
+      return;
+    }
+    s.streaming = true;
+    s.offset = Math.max(0, at);
+    setVideoStatus({ state: 'converting' });
+    v.src = `${s.info.streamUrl}?start=${s.offset.toFixed(3)}`;
+    v.load();
+    if (wantPlayRef.current) {
+      graphFor(v, true);
+      v.play().catch((e) => { if (e?.name !== 'AbortError') console.warn('Video se nepodařilo spustit', e); });
+    }
+  }, [graphFor]);
   useEffect(() => { shuffleRef.current = shuffle; }, [shuffle]);
 
   const commitTracks = useCallback((next: Track[]) => {
@@ -147,17 +199,22 @@ export function useAudioPlayer() {
   // Hlasitost: na začátku a po každé změně (gain grafu, dokud neexistuje element.volume)
   useEffect(() => {
     setGraphVolume(audioRef.current, volume);
+    // Video bez grafu (Linux) – hlasitost přímo na prvku
+    if (videoRef.current && !getAudioGraph(videoRef.current)) videoRef.current.volume = volume;
     try { localStorage.setItem(VOLUME_KEY, String(volume)); } catch { /* jen se nezapamatuje */ }
   }, [volume]);
 
   const stopAudio = useCallback(() => {
     loadToken.current++;
-    const audio = audioRef.current;
-    if (audio) {
-      audio.pause();
-      audio.removeAttribute('src');
-      audio.load();
+    wantPlayRef.current = false;
+    for (const el of [audioRef.current, videoRef.current]) {
+      if (!el) continue;
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
     }
+    streamRef.current = null;
+    setVideoStatus({ state: 'idle' });
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
@@ -185,7 +242,7 @@ export function useAudioPlayer() {
     const keep = new Set([list[index]?.id]);
     if (!shuffleRef.current && list.length > 1) {
       const next = index + 1 < list.length ? index + 1 : repeatModeRef.current === 'all' ? 0 : -1;
-      if (next >= 0) {
+      if (next >= 0 && !list[next].path) {
         keep.add(list[next].id);
         // Až po rozběhnutí aktuální skladby – převod nesmí zdržet start
         setTimeout(() => { trackUrl(list[next].id).catch(() => {}); }, 1500);
@@ -201,49 +258,92 @@ export function useAudioPlayer() {
 
   /** Načte skladbu a (volitelně) spustí. Bezpečné při rychlém přeskakování. */
   const loadAndPlay = useCallback(async (index: number, shouldPlay = true) => {
-    const audio = audioRef.current;
     const track = tracksRef.current[index];
-    if (!audio || !track) return;
+    const el = elFor(track);
+    if (!el || !track) return;
+    const prevEl = activeEl();
 
     const token = ++loadToken.current;
     pausedAtRef.current = null;
+    wantPlayRef.current = shouldPlay;
     commitIndex(index);
     setCurrentTime(0);
     setDuration(0);
     if (shouldPlay) setIsPlaying(true);
 
-    const graph = shouldPlay ? ensureAudioGraph(audio) : getAudioGraph(audio);
+    const graph = graphFor(el, shouldPlay);
 
     // Hraje-li něco, nejdřív plynule ztlumit (bez lupnutí), pak teprve zastavit
-    if (graph && !audio.paused) {
-      fadeOut(graph);
-      await new Promise((r) => setTimeout(r, FADE_MS));
-      if (token !== loadToken.current) return;
+    if (prevEl && !prevEl.paused) {
+      const prevGraph = getAudioGraph(prevEl);
+      if (prevGraph) {
+        fadeOut(prevGraph);
+        await new Promise((r) => setTimeout(r, FADE_MS));
+        if (token !== loadToken.current) return;
+      }
+      if (prevEl === el) switchPauseRef.current = true;
     }
-    if (!audio.paused) switchPauseRef.current = true;
-    audio.pause();
+    prevEl?.pause();
+    // Z videa na hudbu (nebo jiné video níž): video uvolnit – ukončí i převod
+    if (prevEl && prevEl !== el && prevEl === videoRef.current) {
+      prevEl.removeAttribute('src');
+      prevEl.load();
+    }
+    if (prevEl && prevEl !== el) {
+      const prevGraph = getAudioGraph(prevEl);
+      if (prevGraph) restoreVolume(prevGraph); // ztlumený graf nesmí zůstat potichu pro příště
+    }
 
     let url: string;
-    try {
-      url = await trackUrl(track.id);
-    } catch (e) {
-      console.warn(`Skladbu „${track.name}“ nejde načíst`, e);
-      if (token === loadToken.current) setIsPlaying(false);
-      return;
+    if (track.path) {
+      streamRef.current = null;
+      setVideoStatus({ state: 'loading' });
+      let info: MediaInfo;
+      try {
+        info = await openVideo(track.path);
+      } catch (e) {
+        if (token !== loadToken.current) return;
+        console.warn(`Video „${track.name}“ nejde otevřít`, e);
+        setVideoStatus({ state: 'error', message: typeof e === 'string' ? e : 'Video nejde otevřít' });
+        setIsPlaying(false);
+        return;
+      }
+      if (token !== loadToken.current) return;
+      streamRef.current = { info, path: track.path, offset: 0, streaming: false };
+      if (info.duration) setDuration(info.duration);
+      if (preferStream(track.path, info, VIDEO_GRAPH)) {
+        startStream(0);
+        return;
+      }
+      url = info.url;
+    } else {
+      if (prevEl === videoRef.current) {
+        streamRef.current = null;
+        setVideoStatus({ state: 'idle' });
+      }
+      try {
+        url = await trackUrl(track.id);
+      } catch (e) {
+        console.warn(`Skladbu „${track.name}“ nejde načíst`, e);
+        if (token === loadToken.current) setIsPlaying(false);
+        return;
+      }
+      if (token !== loadToken.current) return;
     }
-    if (token !== loadToken.current) return;
 
-    audio.src = url;
-    audio.load();
-    prefetchNext(index);
+    el.src = url;
+    el.load();
+    if (!track.path) prefetchNext(index);
     if (!shouldPlay) return;
     if (graph) restoreVolume(graph);
-    audio.play().catch((e) => {
+    el.play().catch((e) => {
       if (token !== loadToken.current) return;
+      // Video: nepodporovaný formát řeší posluchač 'error' (přepne na převod)
+      if (track.path && (e?.name === 'AbortError' || e?.name === 'NotSupportedError')) return;
       console.warn('Přehrání se nepodařilo', e);
       setIsPlaying(false);
     });
-  }, [commitIndex, trackUrl, prefetchNext]);
+  }, [commitIndex, trackUrl, prefetchNext, elFor, activeEl, graphFor, startStream]);
 
   /** Index další skladby (shuffle / konec playlistu podle opakování); null = konec */
   const pickNext = useCallback((): number | null => {
@@ -259,96 +359,163 @@ export function useAudioPlayer() {
     return repeatModeRef.current === 'all' ? 0 : null;
   }, []);
 
-  // Posluchače <audio> – jednou
+  // Posluchače <audio> a <video> – jednou; události prvku, který zrovna nehraje, se nepočítají
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
+    const elements = [audioRef.current, videoRef.current].filter((x): x is HTMLMediaElement => !!x);
+    if (elements.length === 0) return;
+    const isActive = (el: HTMLMediaElement) => el === activeEl();
 
-    const syncDuration = () => {
-      if (Number.isFinite(audio.duration) && audio.duration > 0) setDuration(audio.duration);
-    };
-    // GStreamer (Linux) hlásí u data: URL zpočátku délku Infinity – doplní se později
-    // Zobrazuje se slyšená pozice (currentTime je o rezervu napřed)
-    const onTimeUpdate = () => {
-      setCurrentTime(Math.max(0, audio.currentTime - (getAudioGraph(audio) ? lagRef.current : 0)));
-      syncDuration();
-    };
-    const onEnded = async () => {
-      // Konec hlásí přehrávač, když je v rezervě ještě ~1 s zvuku; přepnutí skladby by ji zahodilo
-      // (každé skladbě by chyběl konec) – nejdřív nechat dohrát
-      const graph = getAudioGraph(audio);
-      if (graph) {
-        const token = loadToken.current;
-        await waitForDrain(graph, 2500);
-        if (token !== loadToken.current) return; // mezitím uživatel přepnul / spustil něco jiného
-      }
-      if (repeatModeRef.current === 'one') {
-        audio.currentTime = 0;
-        audio.play().catch(() => setIsPlaying(false));
+    const syncDuration = (el: HTMLMediaElement) => {
+      const s = el === videoRef.current ? streamRef.current : null;
+      // Převod délku nezná (stream) – platí délka z FFmpeg
+      if (s?.streaming || (s?.info.duration && !(Number.isFinite(el.duration) && el.duration > 0))) {
+        if (s.info.duration) setDuration(s.info.duration);
         return;
       }
-      const next = pickNext();
-      if (next === null) {
+      if (Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration);
+    };
+    const cleanups: Array<() => void> = [];
+    for (const el of elements) {
+      const isVideo = el === videoRef.current;
+      // GStreamer (Linux) hlásí u data: URL zpočátku délku Infinity – doplní se později
+      // Zobrazuje se slyšená pozice (currentTime je o rezervu napřed)
+      const onTimeUpdate = () => {
+        if (!isActive(el)) return;
+        setCurrentTime(Math.max(0, elTime(el) - (getAudioGraph(el) ? lagRef.current : 0)));
+        syncDuration(el);
+      };
+      const onMeta = () => { if (isActive(el)) syncDuration(el); };
+      const onEnded = async () => {
+        if (!isActive(el)) return;
+        // Konec hlásí přehrávač, když je v rezervě ještě ~1 s zvuku; přepnutí skladby by ji zahodilo
+        // (každé skladbě by chyběl konec) – nejdřív nechat dohrát
+        const graph = getAudioGraph(el);
+        if (graph) {
+          const token = loadToken.current;
+          await waitForDrain(graph, 2500);
+          if (token !== loadToken.current) return; // mezitím uživatel přepnul / spustil něco jiného
+        }
+        if (repeatModeRef.current === 'one') {
+          if (streaming(el)) { startStream(0); return; }
+          el.currentTime = 0;
+          el.play().catch(() => setIsPlaying(false));
+          return;
+        }
+        const next = pickNext();
+        if (next === null) {
+          setIsPlaying(false);
+          wantPlayRef.current = false;
+          if (streaming(el)) startStream(0);
+          else el.currentTime = 0;
+          return;
+        }
+        loadAndPlay(next, true);
+      };
+
+      // Pauza / přehrání zvenku (Android: hovor nebo jiná aplikace převezme zvuk, WebView přehrávání
+      // zastaví) → srovnat tlačítko i oznámení. Konec skladby (ended) a přepínání skladeb řeší jinde.
+      const onPause = () => {
+        if (switchPauseRef.current) { switchPauseRef.current = false; return; } // přepnutí skladby, hraje dál
+        if (!isActive(el) || el.ended) return;
         setIsPlaying(false);
-        audio.currentTime = 0;
-        return;
+      };
+      const onPlay = () => { if (isActive(el)) setIsPlaying(true); };
+
+      el.addEventListener('pause', onPause);
+      el.addEventListener('play', onPlay);
+      el.addEventListener('timeupdate', onTimeUpdate);
+      el.addEventListener('loadedmetadata', onMeta);
+      el.addEventListener('durationchange', onMeta);
+      el.addEventListener('ended', onEnded);
+      cleanups.push(() => {
+        el.removeEventListener('pause', onPause);
+        el.removeEventListener('play', onPlay);
+        el.removeEventListener('timeupdate', onTimeUpdate);
+        el.removeEventListener('loadedmetadata', onMeta);
+        el.removeEventListener('durationchange', onMeta);
+        el.removeEventListener('ended', onEnded);
+      });
+
+      if (isVideo) {
+        // Soubor prohlížeč neumí → převod přes FFmpeg (od místa, kde se zaseklo)
+        const onError = () => {
+          const s = streamRef.current;
+          if (!isActive(el) || !s || !el.getAttribute('src')) return;
+          if (!s.streaming) {
+            startStream(0);
+            return;
+          }
+          setVideoStatus({ state: 'error', message: 'Video se nepodařilo převést' });
+          setIsPlaying(false);
+        };
+        // Hraje jen zvuk (kodek obrazu chybí) → také převod
+        const onData = () => {
+          const s = streamRef.current;
+          if (!isActive(el) || !s) return;
+          if (!s.streaming && s.info.hasVideo && (el as HTMLVideoElement).videoWidth === 0 && s.info.streamUrl) {
+            startStream(el.currentTime);
+          }
+        };
+        const onPlaying = () => { if (isActive(el)) setVideoStatus({ state: 'idle' }); };
+        const onCanPlay = () => {
+          if (!isActive(el)) return;
+          setVideoStatus((st) => (st.state === 'error' ? st : { state: 'idle' }));
+        };
+        el.addEventListener('error', onError);
+        el.addEventListener('loadeddata', onData);
+        el.addEventListener('playing', onPlaying);
+        el.addEventListener('canplay', onCanPlay);
+        cleanups.push(() => {
+          el.removeEventListener('error', onError);
+          el.removeEventListener('loadeddata', onData);
+          el.removeEventListener('playing', onPlaying);
+          el.removeEventListener('canplay', onCanPlay);
+        });
       }
-      loadAndPlay(next, true);
-    };
-
-    // Pauza / přehrání zvenku (Android: hovor nebo jiná aplikace převezme zvuk, WebView přehrávání
-    // zastaví) → srovnat tlačítko i oznámení. Konec skladby (ended) a přepínání skladeb řeší jinde.
-    const onPause = () => {
-      if (switchPauseRef.current) { switchPauseRef.current = false; return; } // přepnutí skladby, hraje dál
-      if (audio.ended) return;
-      setIsPlaying(false);
-    };
-    const onPlay = () => setIsPlaying(true);
-
-    audio.addEventListener('pause', onPause);
-    audio.addEventListener('play', onPlay);
-    audio.addEventListener('timeupdate', onTimeUpdate);
-    audio.addEventListener('loadedmetadata', syncDuration);
-    audio.addEventListener('durationchange', syncDuration);
-    audio.addEventListener('ended', onEnded);
-    return () => {
-      audio.removeEventListener('pause', onPause);
-      audio.removeEventListener('play', onPlay);
-      audio.removeEventListener('timeupdate', onTimeUpdate);
-      audio.removeEventListener('loadedmetadata', syncDuration);
-      audio.removeEventListener('durationchange', syncDuration);
-      audio.removeEventListener('ended', onEnded);
-    };
-  }, [loadAndPlay, pickNext]);
+    }
+    return () => cleanups.forEach((c) => c());
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- elTime/streaming čtou jen refy
+  }, [loadAndPlay, pickNext, activeEl, startStream]);
 
   // ───────── Veřejné API ─────────
 
-  /** Soubory → skladby; uloží je (jednou) do IndexedDB */
-  const importFiles = async (files: File[]): Promise<Track[]> => {
-    const audioFiles = files.filter(isAudioFile);
-    const added = audioFiles.map((f) => ({ id: crypto.randomUUID(), name: f.name.replace(/\.[^/.]+$/, ''), file: f }));
-    for (const a of added) sessionFiles.current.set(a.id, a.file);
+  /** Soubory → skladby; zvuk uloží (jednou) do IndexedDB, u videa jen cestu. Pořadí zůstane. */
+  const importFiles = async (inputs: MediaInput[]): Promise<Track[]> => {
+    const out: Track[] = [];
+    const blobs: Array<{ id: string; blob: Blob }> = [];
+    for (const input of inputs) {
+      if (input instanceof File) {
+        if (!isAudioFile(input)) continue;
+        const id = crypto.randomUUID();
+        sessionFiles.current.set(id, input);
+        blobs.push({ id, blob: input });
+        out.push({ id, name: displayName(input.name) });
+      } else if (videoRef.current) {
+        out.push({ id: crypto.randomUUID(), name: displayName(input.name), path: input.path });
+      }
+    }
     try {
-      await putBlobs(added.map((a) => ({ id: a.id, blob: a.file })));
+      await putBlobs(blobs);
     } catch (e) {
       // Plné úložiště apod. – hrát půjdou, jen nebudou po restartu
       console.warn('Skladby se nepodařilo uložit pro příští spuštění', e);
     }
-    return added.map(({ id, name }) => ({ id, name }));
+    return out;
   };
 
-  /** Přidá soubory na konec playlistu (prázdný playlist rovnou spustí) */
-  const addFiles = async (files: File[]) => {
+  /** Přidá soubory na konec playlistu (prázdný playlist nebo playNow rovnou spustí) */
+  const addFiles = async (files: MediaInput[], playNow = false) => {
     const added = await importFiles(files);
     if (added.length === 0) return;
-    const wasEmpty = tracksRef.current.length === 0;
+    const start = tracksRef.current.length;
     commitTracks([...tracksRef.current, ...added]);
-    if (wasEmpty) loadAndPlay(0, true);
+    // playNow: hned pustit první přidanou (výběr videí) – jinak jen prázdný playlist
+    if (start === 0 || playNow) loadAndPlay(start, true);
   };
 
   /** Nahradí celý playlist novými soubory (tlačítko „Otevřít“) */
-  const openFiles = async (files: File[]) => {
-    if (!files.some(isAudioFile)) return;
+  const openFiles = async (files: MediaInput[]) => {
+    if (!files.some((f) => !(f instanceof File) ? !!videoRef.current : isAudioFile(f))) return;
     stopAudio();
     urlCache.current.forEach(releaseUrl);
     urlCache.current.clear();
@@ -364,7 +531,7 @@ export function useAudioPlayer() {
   const playTrack = (index: number) => loadAndPlay(index, true);
 
   const togglePlay = () => {
-    const audio = audioRef.current;
+    const audio = activeEl();
     if (!audio || tracksRef.current.length === 0) return;
 
     if (currentIndexRef.current === -1 || !audio.currentSrc) {
@@ -375,9 +542,10 @@ export function useAudioPlayer() {
       return;
     }
     if (audio.paused) {
-      const graph = ensureAudioGraph(audio);
+      wantPlayRef.current = true;
+      const graph = graphFor(audio, true);
       // Ztlumený zbytek rezervy se při pauze neslyšel → vrátit se o něj, ať nic nepřeskočí
-      if (graph && pausedAtRef.current !== null && Math.abs(audio.currentTime - pausedAtRef.current) < 0.05 && lagRef.current > 0.05) {
+      if (graph && !streaming(audio) && pausedAtRef.current !== null && Math.abs(audio.currentTime - pausedAtRef.current) < 0.05 && lagRef.current > 0.05) {
         audio.currentTime = Math.max(0, pausedAtRef.current - lagRef.current);
       }
       pausedAtRef.current = null;
@@ -386,6 +554,7 @@ export function useAudioPlayer() {
       setIsPlaying(true);
     } else {
       // Pauza okamžitě: ztlumit konec řetězce (rezerva by jinak ještě ~1 s hrála) a změřit rezervu
+      wantPlayRef.current = false;
       const graph = getAudioGraph(audio);
       if (graph) muteNow(graph);
       pausedAtRef.current = audio.currentTime;
@@ -406,34 +575,41 @@ export function useAudioPlayer() {
       return;
     }
     // Konec playlistu bez opakování – zastavit na začátku skladby
-    const audio = audioRef.current;
+    const audio = activeEl();
+    wantPlayRef.current = false;
     if (audio) {
       audio.pause();
-      audio.currentTime = 0;
+      if (streaming(audio)) startStream(0);
+      else audio.currentTime = 0;
     }
     setIsPlaying(false);
   };
 
   const prevTrack = () => {
-    const audio = audioRef.current;
+    const audio = activeEl();
     const list = tracksRef.current;
     const curr = currentIndexRef.current;
     if (!audio || list.length === 0) return;
     // Hraje-li skladba déle než 2 s, nejdřív zpět na její začátek
-    if (audio.currentTime > 2 || (curr <= 0 && repeatModeRef.current !== 'all')) {
-      audio.currentTime = 0;
+    if (elTime(audio) > 2 || (curr <= 0 && repeatModeRef.current !== 'all')) {
+      seek(0);
       return;
     }
     loadAndPlay(curr <= 0 ? list.length - 1 : curr - 1, true);
   };
 
-  const seek = (seconds: number) => {
-    const audio = audioRef.current;
+  function seek(seconds: number) {
+    const audio = activeEl();
     if (!audio || !Number.isFinite(seconds)) return;
     pausedAtRef.current = null; // posun zahodí rezervu – při pokračování se už nevrací
-    audio.currentTime = seconds;
+    if (streaming(audio)) {
+      wantPlayRef.current = !audio.paused;
+      startStream(seconds); // převod nejde přetočit – nový od dané sekundy
+    } else {
+      audio.currentTime = seconds;
+    }
     setCurrentTime(seconds);
-  };
+  }
 
   const cycleRepeat = () => setRepeatMode((p) => (p === 'none' ? 'all' : p === 'all' ? 'one' : 'none'));
   const toggleShuffle = () => setShuffle((p) => !p);
@@ -454,7 +630,7 @@ export function useAudioPlayer() {
         stopAudio();
         commitIndex(-1);
       } else {
-        const wasPlaying = !audioRef.current?.paused;
+        const wasPlaying = !activeEl()?.paused;
         loadAndPlay(Math.min(index, next.length - 1), wasPlaying);
       }
     } else if (index < curr) {
@@ -476,6 +652,11 @@ export function useAudioPlayer() {
     setVolume(isMuted ? previousVolumeRef.current || 1 : 0);
   }, [isMuted, setVolume]);
 
+  const mediaRef = useMemo<React.RefObject<HTMLMediaElement | null>>(
+    () => ({ get current() { return activeEl(); } }) as React.RefObject<HTMLMediaElement | null>,
+    [activeEl],
+  );
+
   // ───────── Uložené playlisty ─────────
 
   const persistSaved = (list: SavedPlaylist[]) => {
@@ -488,7 +669,7 @@ export function useAudioPlayer() {
   const savePlaylistAs = (rawName: string) => {
     const name = rawName.trim().slice(0, 80);
     if (!name || tracksRef.current.length === 0) return;
-    const tracks = tracksRef.current.map(({ id, name: n }) => ({ id, name: n }));
+    const tracks = tracksRef.current.map(trackMeta);
     const existing = savedRef.current.find((p) => p.name.toLowerCase() === name.toLowerCase());
     const old = existing?.tracks.map((t) => t.id) ?? [];
     const entry: SavedPlaylist = { id: existing?.id ?? crypto.randomUUID(), name, tracks, updatedAt: Date.now() };
@@ -550,6 +731,10 @@ export function useAudioPlayer() {
     isMuted,
     toggleMute,
     audioRef,
+    videoRef,
+    /** Prvek, který právě hraje skladbu ze seznamu (hudba, nebo video) */
+    mediaRef,
+    videoStatus,
     isLoaded,
   };
 }

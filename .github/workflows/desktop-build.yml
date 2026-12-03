@@ -55,6 +55,23 @@ jobs:
       - name: Install frontend dependencies
         run: bun install
 
+      # Windows: FFmpeg pro videa, která WebView2 sám nepřehraje (AVI, WMV, MKV, H.265…).
+      # LGPL build (bez x264) – převod do H.264 přes Media Foundation (h264_mf), viz media_server.rs.
+      # Přibalí se vedle programu (tauri.windows.conf.json → externalBin) i s licencí.
+      - name: FFmpeg (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-8.1.zip"
+          Invoke-WebRequest $url -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-dl
+          New-Item -ItemType Directory -Force src-tauri/binaries | Out-Null
+          $exe = Get-ChildItem ffmpeg-dl -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Copy-Item $exe.FullName src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe
+          $lic = Get-ChildItem ffmpeg-dl -Recurse -Filter LICENSE.txt | Select-Object -First 1
+          Copy-Item $lic.FullName src-tauri/binaries/FFmpeg-LICENSE.txt
+          & src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe -hide_banner -encoders | Select-String "h264_mf"
+
       # Zazij VR Grid neobsahuje Tauri v package.json závislostech automaticky,
       # musí se spustit přes Bun runner anebo nechat Tauri action stáhnout Tauri cli
       # Popis vydání ze souboru release-notes.md (zobrazí ho i přehrávač u nabídky aktualizace)

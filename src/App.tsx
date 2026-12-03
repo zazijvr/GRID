@@ -1,6 +1,6 @@
 import React, { useRef, useState, useCallback, useEffect, useMemo, lazy, Suspense } from 'react';
 import {
-  Play, Pause, SkipForward, SkipBack, Shuffle, Repeat, Repeat1, FolderPlus, FolderOpen, Trash2, Volume2, VolumeX, Minimize2, X, MonitorPlay, Library, Radio as RadioIcon
+  Play, Pause, SkipForward, SkipBack, Shuffle, Repeat, Repeat1, FolderPlus, FolderOpen, Trash2, Volume2, VolumeX, Minimize2, X, MonitorPlay, Library, Radio as RadioIcon, Film
 } from 'lucide-react';
 import { useAudioPlayer } from './hooks/useAudioPlayer';
 import { closeAudioGraph } from './audio/audioGraph';
@@ -18,6 +18,8 @@ import { AlarmPanel } from './alarm/AlarmPanel';
 import { useUpdate } from './update/useUpdate';
 import { version as APP_VERSION } from '../package.json';
 import { UpdateBadge, UpdatePanel } from './update/UpdatePanel';
+import { VideoStage, VIDEO_WIDTH } from './video/VideoStage';
+import { isVideoPath, pickVideos, videoInput, videoSupported } from './video/media';
 // three.js je velký – načte se až při otevření Visualizer Studia (rychlejší start přehrávače)
 const VisualizerStudio = lazy(() => import('./components/VisualizerStudio').then((m) => ({ default: m.VisualizerStudio })));
 import { Equalizer, EQButton } from './components/Equalizer';
@@ -60,6 +62,9 @@ function App() {
     isMuted,
     toggleMute,
     audioRef,
+    videoRef,
+    mediaRef: playerElRef,
+    videoStatus,
     savedPlaylists,
     currentPlaylistName,
     savePlaylistAs,
@@ -73,24 +78,23 @@ function App() {
   fileToggleRef.current = fileToggle;
   const radio = useRadio({
     volume,
-    // Spuštění stanice pozastaví hudbu ze souborů
-    onStart: () => { if (audioRef.current && !audioRef.current.paused) fileToggleRef.current(); },
+    // Spuštění stanice pozastaví hudbu (i video) ze souborů
+    onStart: () => { if (playerElRef.current && !playerElRef.current.paused) fileToggleRef.current(); },
   });
   const radioOn = radio.station !== null;
   // Spuštění hudby ze souborů (klik na skladbu, nový playlist…) rádio vypne
   const radioStopRef = useRef(radio.stop);
   radioStopRef.current = radio.stop;
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
+    const els = [audioRef.current, videoRef.current].filter((x): x is HTMLMediaElement => !!x);
     const onPlay = () => radioStopRef.current();
-    audio.addEventListener('play', onPlay);
-    return () => audio.removeEventListener('play', onPlay);
-  }, [audioRef]);
+    els.forEach((el) => el.addEventListener('play', onPlay));
+    return () => els.forEach((el) => el.removeEventListener('play', onPlay));
+  }, [audioRef, videoRef]);
   /** Element, který je právě slyšet – z něj čte vizualizace (rádio, jinak přehrávač souborů) */
   const outputRef = useMemo<React.RefObject<HTMLAudioElement | null>>(
-    () => ({ get current() { return radio.activeElRef.current ?? audioRef.current; } }) as React.RefObject<HTMLAudioElement | null>,
-    [radio.activeElRef, audioRef],
+    () => ({ get current() { return radio.activeElRef.current ?? playerElRef.current; } }) as React.RefObject<HTMLAudioElement | null>,
+    [radio.activeElRef, playerElRef],
   );
   const currentTrack = radioOn ? { id: `radio:${radio.station!.stationuuid}`, name: radio.station!.name } : fileTrack;
   const currentIndex = radioOn ? -1 : fileIndex;
@@ -101,6 +105,8 @@ function App() {
   const nextTrack = radioOn ? radio.next : fileNext;
   const prevTrack = radioOn ? radio.prev : filePrev;
   const seek = radioOn ? () => {} : fileSeek;
+  /** Počítač: hraje (nebo je vybrané) video – místo vizualizéru je vedle přehrávače obraz */
+  const videoActive = !isMobile && !radioOn && !!fileTrack?.path;
 
   const fileInputRef     = useRef<HTMLInputElement>(null);
   const fileInputOpenRef = useRef<HTMLInputElement>(null);
@@ -177,9 +183,17 @@ function App() {
   }, []);
   useEffect(() => { setWindowHeight(showRadio); }, [showRadio, setWindowHeight]);
 
+  /** Panel vedle přehrávače: video, nebo visualizer (video má přednost – visualizer se po něm vrátí) */
+  const stageWidth = isMobile ? 0 : videoActive ? VIDEO_WIDTH : showVisualizer ? VIZ_WIDTH : 0;
+  const stageWidthRef = useRef(stageWidth);
+  stageWidthRef.current = stageWidth;
+  const showEQRef = useRef(showEQ);
+  showEQRef.current = showEQ;
+  const vizFullscreenRef = useRef(false);
+
   const toggleEQ = useCallback(() => {
     const next = !showEQ;
-    const viz = showVisualizer && !isMobile ? VIZ_WIDTH : 0;
+    const viz = stageWidth;
     if (next) {
       // Otevřít: nejdřív rozšiř okno → pak zobraz panel
       resizeWindow(fixedWidth(true) + viz)
@@ -190,43 +204,67 @@ function App() {
       setShowEQ(false);
       resizeWindow(fixedWidth(false) + viz);
     }
-  }, [showEQ, showVisualizer, resizeWindow]);
+  }, [showEQ, stageWidth, resizeWindow]);
 
-  const openVisualizer = useCallback(() => {
-    setShowVisualizer(true);
-    if (!isMobile) resizeWindow(fixedWidth(showEQ) + VIZ_WIDTH, vizOnRight ? 0 : VIZ_WIDTH).catch(() => {});
-  }, [showEQ, resizeWindow]);
+  const openVisualizer = useCallback(() => setShowVisualizer(true), []);
 
   // Celá obrazovka: celé okno přes monitor, visualizer přes celé okno (přehrávač a EQ pod ním)
   const setFullscreen = useCallback(async (on: boolean) => {
     setVizFullscreen(on);
+    vizFullscreenRef.current = on;
     if (isMobile) setImmersive(on); // telefon: visualizer už je přes celé okno – schovat systémové lišty
     if (isTauri() && !isMobile) {
+      if (!on) programmaticResize.current = Date.now();
       try {
         const w = await tauriWindow();
         // Okno s pevnou velikostí některé správce oken (KWin) na celou obrazovku nepustí → dočasně povolit
         if (on) await w.setResizable(true);
         await w.setFullscreen(on);
-        if (!on) await w.setResizable(false);
+        if (!on) {
+          await w.setResizable(false);
+          // Panel se mohl během celé obrazovky změnit (video ↔ visualizer) – srovnat šířku okna
+          setTimeout(() => resizeWindow(fixedWidth(showEQRef.current) + stageWidthRef.current).catch(() => {}), 150);
+        }
       } catch (e) {
         console.warn('Celá obrazovka není k dispozici', e);
       }
     }
-  }, []);
+  }, [resizeWindow]);
+
+  // Šířka okna podle panelu vedle přehrávače (video začne / skončí, visualizer otevřen / zavřen).
+  // Bez panelu nemá celá obrazovka co ukazovat → ukončit.
+  const prevStage = useRef(stageWidth);
+  useEffect(() => {
+    const prev = prevStage.current;
+    if (isMobile || prev === stageWidth) return;
+    prevStage.current = stageWidth;
+    if (vizFullscreenRef.current) {
+      if (stageWidth === 0) setFullscreen(false);
+      return; // velikost srovná návrat z celé obrazovky
+    }
+    resizeWindow(fixedWidth(showEQRef.current) + stageWidth, vizOnRight ? 0 : stageWidth - prev).catch(() => {});
+  }, [stageWidth, resizeWindow, setFullscreen]);
 
   // Okno opustilo celou obrazovku jinak (systémová klávesa, správce oken) → srovnat stav
   useEffect(() => {
     if (!vizFullscreen || !isTauri()) return;
-    const onResize = () => { tauriWindow().then(async (w) => { if (!(await w.isFullscreen())) { setVizFullscreen(false); await w.setResizable(false); } }).catch(() => {}); };
+    const onResize = () => {
+      tauriWindow().then(async (w) => {
+        if (await w.isFullscreen()) return;
+        setVizFullscreen(false);
+        vizFullscreenRef.current = false;
+        await w.setResizable(false);
+        setTimeout(() => resizeWindow(fixedWidth(showEQRef.current) + stageWidthRef.current).catch(() => {}), 150);
+      }).catch(() => {});
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [vizFullscreen]);
+  }, [vizFullscreen, resizeWindow]);
 
   const closeVisualizer = useCallback(() => {
-    if (vizFullscreen) setFullscreen(false);
+    if (vizFullscreen && !videoActive) setFullscreen(false);
     setShowVisualizer(false);
-    if (!isMobile) resizeWindow(fixedWidth(showEQ), vizOnRight ? 0 : -VIZ_WIDTH).catch(() => {});
-  }, [showEQ, resizeWindow, vizFullscreen, setFullscreen]);
+  }, [vizFullscreen, videoActive, setFullscreen]);
 
   // ── Android: oznámení / zamykací obrazovka / sluchátka a tlačítko Zpět ──
   // Stav přehrávání do nativní části (při změně a během hraní každých ~5 s kvůli pozici)
@@ -285,6 +323,12 @@ function App() {
     };
   }, [audioRef, outputRef]);
 
+  // Seznam skladeb: aktuální skladba vždy na očích (třeba nově přidané video na konci seznamu)
+  useEffect(() => {
+    if (isMobile || currentIndex < 0) return;
+    document.querySelector('[data-current]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [currentIndex]);
+
   const formatTime = (time: number) => {
     if (isNaN(time) || !isFinite(time)) return '0:00';
     const m = Math.floor(time / 60);
@@ -316,6 +360,32 @@ function App() {
     return watchOpenedFiles((files) => { openFilesRef.current(files); showTrackListRef.current(); });
   }, [isLoaded]);
 
+  // Videa: cestu k souboru dá jen nativní okno (výběr souborů, přetažení) – prohlížeč ji nezná
+  const addFilesRef = useRef(addFiles);
+  addFilesRef.current = addFiles;
+  const addVideos = async () => {
+    try {
+      const videos = await pickVideos();
+      if (videos.length) { addFiles(videos, true); showTrackList(); }
+    } catch (e) {
+      console.warn('Výběr videí se nepodařil', e);
+    }
+  };
+  useEffect(() => {
+    if (!videoSupported()) return;
+    let un: (() => void) | null = null;
+    let stopped = false;
+    import('@tauri-apps/api/webview').then(({ getCurrentWebview }) =>
+      getCurrentWebview().onDragDropEvent((e) => {
+        if (e.payload.type !== 'drop') return;
+        // .webm přidá i přetažení v prohlížeči (je i mezi zvukem) – tady jen ostatní videa, ať nejsou dvakrát
+        const videos = e.payload.paths.filter((p) => isVideoPath(p) && !/\.webm$/i.test(p)).map(videoInput);
+        if (videos.length) { addFilesRef.current(videos); showTrackListRef.current(); }
+      }),
+    ).then((u) => { if (stopped) u(); else un = u; }).catch((e) => console.warn('Přetažení videí nefunguje', e));
+    return () => { stopped = true; un?.(); };
+  }, []);
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
@@ -325,6 +395,7 @@ function App() {
   const closeWindow = () => {
     radio.stop();
     audioRef.current?.pause();
+    videoRef.current?.pause();
     closeAudioGraph(audioRef.current);
     if (isTauri()) tauriWindow().then((w) => w.close());
     else window.close();
@@ -377,6 +448,29 @@ function App() {
         />
       </Suspense>
     </div>
+  );
+
+  // Video (počítač): <video> je v DOM pořád, panel se ukáže jen při videu
+  const videoStage = (
+    <VideoStage
+      videoRef={videoRef}
+      active={videoActive}
+      title={fileTrack?.name ?? null}
+      status={videoStatus}
+      isPlaying={isPlaying}
+      currentTime={currentTime}
+      duration={duration}
+      volume={volume}
+      onTogglePlay={togglePlay}
+      onPrev={prevTrack}
+      onNext={nextTrack}
+      onSeek={seek}
+      onVolume={setVolume}
+      fullscreen={vizFullscreen}
+      onFullscreen={setFullscreen}
+      side={vizOnRight ? 'right' : 'left'}
+      onDragStart={() => { if (isTauri()) tauriWindow().then((w) => w.startDragging()); }}
+    />
   );
 
   // Budík (jen aplikace pro Android): skladby z playlistu i uložených playlistů, aktuální playlist, oblíbené stanice
@@ -447,7 +541,8 @@ function App() {
       onDragLeave={() => setIsDragging(false)}
       onDrop={handleDrop}
     >
-      {showVisualizer && !isMobile && !vizOnRight && visualizerPanel}
+      {showVisualizer && !videoActive && !isMobile && !vizOnRight && visualizerPanel}
+      {!vizOnRight && videoStage}
 
       {/* ── PLAYER – fixní šířka aby EQ panel nevytlačil obsah ── */}
       <div className="flex flex-col bg-slate-900/90 overflow-hidden shrink-0" style={{ width: isMobile ? '100%' : PLAYER_WIDTH }}>
@@ -742,7 +837,7 @@ function App() {
           {tracks.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-slate-500 text-sm gap-4 p-8 text-center pt-10">
               <FolderPlus size={36} className="text-slate-700" />
-              <p>Drag &amp; Drop audio files here or click below to browse</p>
+              <p>{videoSupported() ? 'Přetáhni sem hudbu nebo videa, nebo je vyber tlačítky dole' : 'Drag & Drop audio files here or click below to browse'}</p>
             </div>
           ) : (
             <div className="space-y-1">
@@ -751,6 +846,7 @@ function App() {
                 return (
                   <div
                     key={track.id}
+                    data-current={isCurrent || undefined}
                     onClick={() => playTrack(idx)}
                     className={`group px-3 py-2.5 rounded-md cursor-pointer flex items-center gap-3 text-sm transition-all relative
                       ${isCurrent ? 'bg-cyan-500/10 text-cyan-400 border-l-2 border-pink-500 font-medium' : 'text-slate-300 hover:bg-white/5 border-l-2 border-transparent'}`}
@@ -761,6 +857,7 @@ function App() {
                       ) : (idx + 1)}
                     </div>
                     <div className="flex-1 truncate">{track.name}</div>
+                    {track.path && <span title="Video"><Film size={13} className="shrink-0 text-purple-300/70" /></span>}
                     <button
                       onClick={(e) => removeTrack(e, idx)}
                       className="opacity-0 group-hover:opacity-100 p-1.5 text-slate-500 hover:text-pink-500 transition-colors shrink-0"
@@ -782,7 +879,7 @@ function App() {
 
           <button
             onClick={() => fileInputRef.current?.click()}
-            className="flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-md bg-slate-900 border border-slate-700 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-400 hover:shadow-[0_0_12px_rgba(1,218,246,0.2)] transition-all duration-300 text-xs font-bold uppercase tracking-[0.15em]"
+            className={`flex-1 min-w-0 flex items-center justify-center py-2.5 rounded-md bg-slate-900 border border-slate-700 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-400 hover:shadow-[0_0_12px_rgba(1,218,246,0.2)] transition-all duration-300 text-xs font-bold uppercase ${videoSupported() ? 'gap-1.5 px-2 tracking-[0.08em]' : 'gap-2 px-3 tracking-[0.15em]'}`}
           >
             <FolderPlus size={15} />
             Přidat
@@ -790,17 +887,27 @@ function App() {
 
           <button
             onClick={() => fileInputOpenRef.current?.click()}
-            className="flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-md bg-gradient-to-r from-slate-800 to-slate-900 border border-cyan-500/30 text-cyan-400 hover:border-pink-500 hover:text-pink-400 hover:shadow-[0_0_15px_rgba(228,37,165,0.3)] transition-all duration-300 text-xs font-bold uppercase tracking-[0.2em]"
+            className={`flex-1 min-w-0 flex items-center justify-center py-2.5 rounded-md bg-gradient-to-r from-slate-800 to-slate-900 border border-cyan-500/30 text-cyan-400 hover:border-pink-500 hover:text-pink-400 hover:shadow-[0_0_15px_rgba(228,37,165,0.3)] transition-all duration-300 text-xs font-bold uppercase ${videoSupported() ? 'gap-1.5 px-2 tracking-[0.08em]' : 'gap-2 px-3 tracking-[0.2em]'}`}
           >
             <FolderOpen size={15} className="drop-shadow-[0_0_5px_currentColor]" />
             Otevřít
           </button>
 
+          {videoSupported() && (
+            <button
+              onClick={addVideos}
+              title="Přidat videa"
+              className="shrink-0 flex items-center justify-center px-2.5 rounded-md border border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-400 transition-all duration-300"
+            >
+              <Film size={16} />
+            </button>
+          )}
+
           <button
             onClick={() => setShowPlaylists((v) => !v)}
             title="Uložené playlisty"
             aria-pressed={showPlaylists}
-            className={`shrink-0 flex items-center justify-center px-3 rounded-md border transition-all duration-300 ${showPlaylists ? 'border-pink-500 text-pink-400 bg-pink-500/10' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-400'}`}
+            className={`shrink-0 flex items-center justify-center ${videoSupported() ? 'px-2.5' : 'px-3'} rounded-md border transition-all duration-300 ${showPlaylists ? 'border-pink-500 text-pink-400 bg-pink-500/10' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-400'}`}
           >
             <Library size={16} />
           </button>
@@ -809,7 +916,7 @@ function App() {
             onClick={() => setShowRadio((v) => !v)}
             title="Rádio"
             aria-pressed={showRadio}
-            className={`shrink-0 flex items-center justify-center px-3 rounded-md border transition-all duration-300 ${showRadio || radioOn ? 'border-pink-500 text-pink-400 bg-pink-500/10' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-400'}`}
+            className={`shrink-0 flex items-center justify-center ${videoSupported() ? 'px-2.5' : 'px-3'} rounded-md border transition-all duration-300 ${showRadio || radioOn ? 'border-pink-500 text-pink-400 bg-pink-500/10' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-400'}`}
           >
             <RadioIcon size={16} />
           </button>
@@ -817,7 +924,8 @@ function App() {
       </div>
       {/* ── END LEFT COLUMN ── */}
 
-      {showVisualizer && !isMobile && vizOnRight && visualizerPanel}
+      {vizOnRight && videoStage}
+      {showVisualizer && !videoActive && !isMobile && vizOnRight && visualizerPanel}
 
       {/* ── RIGHT COLUMN – EQ SIDE PANEL (telefon: přes přehrávač – vedle by byl mimo obrazovku) ── */}
       {isMobile ? (

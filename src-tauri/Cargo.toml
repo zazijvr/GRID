@@ -1,6 +1,6 @@
 [package]
 name = "zvr-grid"
-version = "1.4.2"
+version = "1.4.3"
 description = "Zažij VR GRID – hudební přehrávač"
 authors = ["Zažij VR"]
 edition = "2021"
@@ -25,4 +25,8 @@ tauri = { version = "2", features = [] }
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 open = "5"
 tauri-plugin-single-instance = "2"
+# Videa (media_server.rs): HTTP server jen na 127.0.0.1, náhodný token, výběr souborů s cestou
+tiny_http = "0.12"
+getrandom = "0.3"
+tauri-plugin-dialog = "2"
 

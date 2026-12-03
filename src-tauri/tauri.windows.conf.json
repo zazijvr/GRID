@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/ffmpeg"],
+    "resources": {
+      "binaries/FFmpeg-LICENSE.txt": "FFmpeg-LICENSE.txt"
+    }
+  }
+}

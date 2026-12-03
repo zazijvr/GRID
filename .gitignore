@@ -28,3 +28,6 @@ _stare/
 
 # Sestavené balíčky
 release/
+
+# FFmpeg pro Windows – stahuje se při buildu (desktop-build.yml)
+src-tauri/binaries/
