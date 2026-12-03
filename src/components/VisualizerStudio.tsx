@@ -211,6 +211,7 @@ export function VisualizerStudio({ audioRef, isPlaying, trackName, currentTime, 
   const hideUi = isFullscreen && idle;
   // Ovládání přehrávání: na celé obrazovce a na telefonu (v panelu je přehrávač hned vedle)
   const showControls = isFullscreen || !docked;
+  const seekable = !live && duration > 0;
   const [scrub, setScrub] = useState<number | null>(null);
   const lastVolume = useRef(volume || 1);
   if (volume > 0) lastVolume.current = volume;
@@ -297,9 +298,10 @@ export function VisualizerStudio({ audioRef, isPlaying, trackName, currentTime, 
                 </div>
               )}
             </div>
+            {/* Posuvník jde chytit vždy (i v malém panelu vedle přehrávače), ostatní ovládání jen na celé obrazovce */}
             <div
-              className={`mt-2 relative ${live ? 'invisible' : ''} ${showControls ? 'py-2 -my-2 cursor-pointer group' : ''}`}
-              onPointerDown={showControls ? (e) => {
+              className={`mt-2 relative pointer-events-auto ${live ? 'invisible' : ''} ${seekable ? 'py-2 -my-2 cursor-pointer group' : ''}`}
+              onPointerDown={seekable ? (e) => {
                 if (duration <= 0) return;
                 const rect = e.currentTarget.getBoundingClientRect();
                 const at = (x: number) => Math.max(0, Math.min(1, (x - rect.left) / rect.width)) * duration;
@@ -308,9 +310,9 @@ export function VisualizerStudio({ audioRef, isPlaying, trackName, currentTime, 
                   setScrub(null);
                 });
               } : undefined}
-              style={showControls ? { touchAction: 'none' } : undefined}
+              style={seekable ? { touchAction: 'none' } : undefined}
             >
-              <div className={`rounded-full bg-white/10 overflow-hidden transition-all ${showControls ? 'h-1.5 group-hover:h-2.5' : 'h-1'}`}>
+              <div className={`rounded-full bg-white/10 overflow-hidden transition-all ${seekable ? 'h-1.5 group-hover:h-2.5' : 'h-1'}`}>
                 <div
                   className="h-full bg-gradient-to-r from-cyan-400 to-pink-500 shadow-[0_0_10px_rgba(248,0,255,0.8)]"
                   style={{ width: `${duration > 0 ? Math.min(100, ((scrub ?? currentTime) / duration) * 100) : 0}%` }}

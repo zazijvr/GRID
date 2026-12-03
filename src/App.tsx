@@ -209,6 +209,8 @@ function App() {
   const openVisualizer = useCallback(() => setShowVisualizer(true), []);
 
   // Celá obrazovka: celé okno přes monitor, visualizer přes celé okno (přehrávač a EQ pod ním)
+  /** Kdy GRID naposledy zapnul celou obrazovku – přechod chvíli trvá a mezitím okno hlásí změny velikosti */
+  const fullscreenSince = useRef(0);
   const setFullscreen = useCallback(async (on: boolean) => {
     setVizFullscreen(on);
     vizFullscreenRef.current = on;
@@ -217,8 +219,13 @@ function App() {
       if (!on) programmaticResize.current = Date.now();
       try {
         const w = await tauriWindow();
-        // Okno s pevnou velikostí některé správce oken (KWin) na celou obrazovku nepustí → dočasně povolit
-        if (on) await w.setResizable(true);
+        if (on) {
+          fullscreenSince.current = Date.now();
+          // Okno s pevnou velikostí některé správce oken (KWin) na celou obrazovku nepustí → dočasně povolit
+          // (a chvíli počkat, než si to správce oken převezme – jinak okno jen posune)
+          await w.setResizable(true);
+          await new Promise((r) => setTimeout(r, 80));
+        }
         await w.setFullscreen(on);
         if (!on) {
           await w.setResizable(false);
@@ -248,17 +255,27 @@ function App() {
   // Okno opustilo celou obrazovku jinak (systémová klávesa, správce oken) → srovnat stav
   useEffect(() => {
     if (!vizFullscreen || !isTauri()) return;
-    const onResize = () => {
+    // Během přechodu (Wayland/KWin) okno mění velikost dřív, než hlásí celou obrazovku → stav ověřit
+    // až po chvíli a dvakrát; jinak by GRID celou obrazovku sám zrušil a okno se jen posunulo
+    let timer = 0;
+    const check = () => {
       tauriWindow().then(async (w) => {
-        if (await w.isFullscreen()) return;
+        if (!vizFullscreenRef.current || await w.isFullscreen()) return;
+        await new Promise((r) => setTimeout(r, 400));
+        if (!vizFullscreenRef.current || await w.isFullscreen()) return;
         setVizFullscreen(false);
         vizFullscreenRef.current = false;
         await w.setResizable(false);
         setTimeout(() => resizeWindow(fixedWidth(showEQRef.current) + stageWidthRef.current).catch(() => {}), 150);
       }).catch(() => {});
     };
+    const onResize = () => {
+      clearTimeout(timer);
+      const wait = Math.max(300, 1500 - (Date.now() - fullscreenSince.current));
+      timer = window.setTimeout(check, wait);
+    };
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    return () => { clearTimeout(timer); window.removeEventListener('resize', onResize); };
   }, [vizFullscreen, resizeWindow]);
 
   const closeVisualizer = useCallback(() => {

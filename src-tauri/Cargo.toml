@@ -1,6 +1,6 @@
 [package]
 name = "zvr-grid"
-version = "1.4.3"
+version = "1.4.4"
 description = "Zažij VR GRID – hudební přehrávač"
 authors = ["Zažij VR"]
 edition = "2021"
