@@ -1,4 +1,5 @@
 Co je nového:
-• Počítač: celá obrazovka u videa i vizualizéru opravdu přes celý monitor (dřív se okno na Linuxu jen posunulo).
-• Vizualizér: skladbu jde posunout posuvníkem i v malém panelu vedle přehrávače.
-• Počítač (od 1.4.3): přehrávání videí – MP4, MKV, WebM, MOV, AVI, WMV, FLV, MPEG a další, tlačítkem s filmem, přetažením nebo ze správce souborů. Formáty, které systém sám neumí, GRID za běhu převede.
+• Počítač: Přidat a Otevřít berou hudbu i videa najednou – samostatné tlačítko pro video už není potřeba.
+• Počítač: další formáty videa – 3G2, RealMedia (RM, RMVB, RV) a animace FLI/FLC; GRID se nabízí i pro MKV hlášené jako application/x-matroska.
+• Oprava: když se ze seznamu odebralo právě hrající video, dál hrál jeho zvuk.
+• Kontrola nové verze běží každých 30 minut.

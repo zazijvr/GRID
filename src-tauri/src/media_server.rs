@@ -20,7 +20,7 @@ use serde::Serialize;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 pub const VIDEO_EXT: &[&str] = &[
-    "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "asf", "flv", "mpg", "mpeg", "m2ts", "mts", "ts", "3gp", "ogv", "vob", "divx",
+    "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "asf", "flv", "mpg", "mpeg", "m2ts", "mts", "ts", "3gp", "ogv", "vob", "divx", "3g2", "rm", "rmvb", "rv", "fli", "flc",
 ];
 
 pub fn is_video(p: &Path) -> bool {
@@ -312,6 +312,10 @@ fn content_type(p: &Path) -> &'static str {
         Some("mpg" | "mpeg" | "vob") => "video/mpeg",
         Some("ts" | "m2ts" | "mts") => "video/mp2t",
         Some("3gp") => "video/3gpp",
+        Some("3g2") => "video/3gpp2",
+        Some("rm" | "rmvb") => "application/vnd.rn-realmedia",
+        Some("rv") => "video/vnd.rn-realvideo",
+        Some("fli" | "flc") => "video/x-flic",
         Some("ogv") => "video/ogg",
         _ => "application/octet-stream",
     }

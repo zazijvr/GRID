@@ -18,7 +18,7 @@ export interface VideoInput {
   name: string;
 }
 
-export const VIDEO_EXT = ['mp4', 'm4v', 'mkv', 'webm', 'mov', 'avi', 'wmv', 'asf', 'flv', 'mpg', 'mpeg', 'm2ts', 'mts', 'ts', '3gp', 'ogv', 'vob', 'divx'];
+export const VIDEO_EXT = ['mp4', 'm4v', 'mkv', 'webm', 'mov', 'avi', 'wmv', 'asf', 'flv', 'mpg', 'mpeg', 'm2ts', 'mts', 'ts', '3gp', 'ogv', 'vob', 'divx', '3g2', 'rm', 'rmvb', 'rv', 'fli', 'flc'];
 const VIDEO_RE = new RegExp(`\\.(${VIDEO_EXT.join('|')})$`, 'i');
 
 export const isVideoPath = (path: string) => VIDEO_RE.test(path);

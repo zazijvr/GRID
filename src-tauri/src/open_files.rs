@@ -190,7 +190,7 @@ pub async fn pick_media(app: AppHandle, title: String) -> Result<Vec<OpenedFile>
 
 /// Typy souborů pro zástupce v menu (stejné jako v install-linux.sh)
 #[cfg(target_os = "linux")]
-const DESKTOP_MIME: &str = "audio/mpeg;audio/mp3;audio/x-mp3;audio/x-mpeg;audio/flac;audio/x-flac;audio/ogg;audio/vorbis;audio/x-vorbis;audio/x-vorbis+ogg;audio/opus;audio/x-opus+ogg;audio/wav;audio/x-wav;audio/vnd.wave;audio/mp4;audio/x-m4a;audio/aac;audio/x-aac;audio/webm;audio/x-ms-wma;video/mp4;video/x-m4v;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/avi;video/x-ms-wmv;video/x-ms-asf;video/x-flv;video/mpeg;video/mp2t;video/3gpp;video/ogg;video/x-ogm+ogg;video/dv;";
+const DESKTOP_MIME: &str = "audio/mpeg;audio/mp3;audio/x-mp3;audio/x-mpeg;audio/flac;audio/x-flac;audio/ogg;audio/vorbis;audio/x-vorbis;audio/x-vorbis+ogg;audio/opus;audio/x-opus+ogg;audio/wav;audio/x-wav;audio/vnd.wave;audio/mp4;audio/x-m4a;audio/aac;audio/x-aac;audio/webm;audio/x-ms-wma;video/mp4;video/x-m4v;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/avi;video/x-ms-wmv;video/x-ms-asf;video/x-flv;video/mpeg;video/mp2t;video/3gpp;video/ogg;video/x-ogm+ogg;video/dv;application/x-matroska;video/3gpp2;video/vnd.rn-realvideo;application/vnd.rn-realmedia;application/vnd.rn-realmedia-vbr;video/fli;video/x-flic;";
 
 /// Linux, instalace přes install-linux.sh: starší zástupce (~/.local/share/applications/zvr-grid.desktop)
 /// neměl typy souborů ani %F – systém pak hlásil, že GRID typ neumí, a spouštěl ho pro každý soubor zvlášť
