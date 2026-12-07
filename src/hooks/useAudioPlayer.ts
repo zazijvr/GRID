@@ -622,6 +622,10 @@ export function useAudioPlayer() {
 
     const next = list.filter((_, i) => i !== index);
     const curr = currentIndexRef.current;
+    // Prvek, který hraje odebíranou skladbu – zjistit před změnou seznamu, pak už activeEl()
+    // ukazuje na skladbu, která se posune na její místo (video by jinak dál hrálo zvuk)
+    const prevEl = index === curr ? activeEl() : null;
+    const wasPlaying = !!prevEl && !prevEl.paused;
     commitTracks(next);
     releaseFiles([removed.id], next);
 
@@ -630,8 +634,18 @@ export function useAudioPlayer() {
         stopAudio();
         commitIndex(-1);
       } else {
-        const wasPlaying = !activeEl()?.paused;
-        loadAndPlay(Math.min(index, next.length - 1), wasPlaying);
+        const nextIndex = Math.min(index, next.length - 1);
+        // Další skladba hraje v jiném prvku (video ↔ hudba) – ten původní zastavit a uvolnit tady
+        if (prevEl && prevEl !== elFor(next[nextIndex])) {
+          prevEl.pause();
+          prevEl.removeAttribute('src');
+          prevEl.load();
+          if (prevEl === videoRef.current) {
+            streamRef.current = null; // ukončí i převod přes FFmpeg
+            setVideoStatus({ state: 'idle' });
+          }
+        }
+        loadAndPlay(nextIndex, wasPlaying);
       }
     } else if (index < curr) {
       commitIndex(curr - 1);

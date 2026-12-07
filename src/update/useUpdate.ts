@@ -1,10 +1,11 @@
 // Kontrola nové verze (jen aplikace na počítači – telefon aktualizuje Google Play).
-// Ptá se veřejného API vydání na GitHubu nejvýš jednou za 6 hodin; neposílá nic o uživateli.
+// Ptá se veřejného API vydání na GitHubu nejvýš jednou za 30 minut (limit API je 60 dotazů za hodinu
+// na adresu); neposílá nic o uživateli.
 import { useCallback, useEffect, useState } from 'react';
 
 const API = 'https://api.github.com/repos/zazijvr/GRID/releases/latest';
 const CACHE_KEY = 'zvr-grid-update-check';
-const CHECK_EVERY = 6 * 60 * 60 * 1000;
+const CHECK_EVERY = 30 * 60 * 1000;
 
 export type UpdateMode = 'appimage' | 'binary' | 'manual';
 export interface Release { version: string; notes: string; appImageUrl: string | null }

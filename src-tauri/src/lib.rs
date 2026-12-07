@@ -78,31 +78,12 @@ async fn media_open(path: String) -> Result<media_server::MediaInfo, String> {
         .map_err(|e| e.to_string())?
 }
 
-/// Výběr videí v systémovém okně (stránka z <input type=file> cestu k souboru nedostane)
-#[cfg(desktop)]
-#[tauri::command]
-async fn pick_videos(app: tauri::AppHandle) -> Result<Vec<String>, String> {
-    use tauri_plugin_dialog::DialogExt;
-    tauri::async_runtime::spawn_blocking(move || {
-        let picked = app
-            .dialog()
-            .file()
-            .set_title("Přidat videa")
-            .add_filter("Videa", media_server::VIDEO_EXT)
-            .blocking_pick_files()
-            .unwrap_or_default();
-        picked.into_iter().filter_map(|f| f.into_path().ok()).map(|p| p.to_string_lossy().to_string()).collect()
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
 #[cfg(desktop)]
 fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     updater::remember_install();
     tauri::generate_handler![
         open_website, updater::open_releases, updater::update_mode, updater::self_update, updater::restart_app,
-        open_files::take_open_files, open_files::read_open_file, media_open, pick_videos
+        open_files::take_open_files, open_files::read_open_file, media_open, open_files::pick_media
     ]
 }
 
@@ -124,7 +105,7 @@ pub fn run() {
         std::thread::spawn(open_files::fix_desktop_entry);
         builder
             .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| open_files::from_second_instance(app, argv, cwd)))
-            // Jen pro vlastní příkaz pick_videos (stránka sama dialog volat nesmí – bez oprávnění v capabilities)
+            // Jen pro vlastní příkaz pick_media (stránka sama dialog volat nesmí – bez oprávnění v capabilities)
             .plugin(tauri_plugin_dialog::init())
             .manage(opened)
     };

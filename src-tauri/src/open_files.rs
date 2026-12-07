@@ -158,6 +158,36 @@ pub async fn read_open_file(path: String, state: tauri::State<'_, OpenFiles>) ->
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// Tlačítka Přidat / Otevřít na počítači: jedno systémové okno pro hudbu i videa
+/// (stránka z <input type=file> cestu k videu nedostane). Vybrané soubory jdou stejnou cestou
+/// jako otevření ze systému – zvuk smí stránka přečíst, videa se přehrají ze souboru.
+#[tauri::command]
+pub async fn pick_media(app: AppHandle, title: String) -> Result<Vec<OpenedFile>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let dialog_app = app.clone();
+    let paths = tauri::async_runtime::spawn_blocking(move || {
+        let mut all: Vec<&str> = AUDIO_EXT.to_vec();
+        all.extend(crate::media_server::VIDEO_EXT.iter().filter(|e| !AUDIO_EXT.contains(e)));
+        dialog_app
+            .dialog()
+            .file()
+            .set_title(title)
+            .add_filter("Hudba a videa", &all)
+            .add_filter("Hudba", AUDIO_EXT)
+            .add_filter("Videa", crate::media_server::VIDEO_EXT)
+            .blocking_pick_files()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|f| f.into_path().ok())
+            .filter(|p| p.is_file() && is_media(p))
+            .take(MAX_FILES)
+            .collect::<Vec<PathBuf>>()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(register(&app.state::<OpenFiles>(), paths))
+}
+
 /// Typy souborů pro zástupce v menu (stejné jako v install-linux.sh)
 #[cfg(target_os = "linux")]
 const DESKTOP_MIME: &str = "audio/mpeg;audio/mp3;audio/x-mp3;audio/x-mpeg;audio/flac;audio/x-flac;audio/ogg;audio/vorbis;audio/x-vorbis;audio/x-vorbis+ogg;audio/opus;audio/x-opus+ogg;audio/wav;audio/x-wav;audio/vnd.wave;audio/mp4;audio/x-m4a;audio/aac;audio/x-aac;audio/webm;audio/x-ms-wma;video/mp4;video/x-m4v;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/avi;video/x-ms-wmv;video/x-ms-asf;video/x-flv;video/mpeg;video/mp2t;video/3gpp;video/ogg;video/x-ogm+ogg;video/dv;";

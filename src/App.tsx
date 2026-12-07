@@ -8,7 +8,7 @@ import { startDrag } from './utils/drag';
 import { SplashScreen } from './components/SplashScreen';
 import { MobileLayout, type MobileSheet } from './components/MobileLayout';
 import { PlaylistsPanel } from './components/PlaylistsPanel';
-import { watchOpenedFiles } from './platform/openFiles';
+import { pickMedia, watchOpenedFiles } from './platform/openFiles';
 import { BUILTIN_TRACKS } from './audio/trackStore';
 import { isAndroidApp, openWebsiteAndroid, postPlaybackState, setImmersive } from './platform/android';
 import { SpectrumVisualizer } from './components/SpectrumVisualizer';
@@ -19,7 +19,7 @@ import { useUpdate } from './update/useUpdate';
 import { version as APP_VERSION } from '../package.json';
 import { UpdateBadge, UpdatePanel } from './update/UpdatePanel';
 import { VideoStage, VIDEO_WIDTH } from './video/VideoStage';
-import { isVideoPath, pickVideos, videoInput, videoSupported } from './video/media';
+import { isVideoPath, videoInput, videoSupported } from './video/media';
 // three.js je velký – načte se až při otevření Visualizer Studia (rychlejší start přehrávače)
 const VisualizerStudio = lazy(() => import('./components/VisualizerStudio').then((m) => ({ default: m.VisualizerStudio })));
 import { Equalizer, EQButton } from './components/Equalizer';
@@ -377,15 +377,23 @@ function App() {
     return watchOpenedFiles((files) => { openFilesRef.current(files); showTrackListRef.current(); });
   }, [isLoaded]);
 
-  // Videa: cestu k souboru dá jen nativní okno (výběr souborů, přetažení) – prohlížeč ji nezná
+  // Počítač: Přidat / Otevřít berou hudbu i videa – cestu k videu dá jen nativní okno, <input type=file> ne
   const addFilesRef = useRef(addFiles);
   addFilesRef.current = addFiles;
-  const addVideos = async () => {
+  const pickFiles = async (replace: boolean) => {
+    if (!videoSupported()) {
+      (replace ? fileInputOpenRef : fileInputRef).current?.click();
+      return;
+    }
     try {
-      const videos = await pickVideos();
-      if (videos.length) { addFiles(videos, true); showTrackList(); }
+      const files = await pickMedia(replace ? 'Otevřít hudbu a videa' : 'Přidat hudbu a videa');
+      if (!files.length) return;
+      if (replace) openFiles(files);
+      // Jen videa: rovnou pustit první (jako dřív samostatné tlačítko); hudba se přidá do fronty
+      else addFiles(files, files.every((f) => !(f instanceof File)));
+      showTrackList();
     } catch (e) {
-      console.warn('Výběr videí se nepodařil', e);
+      console.warn('Výběr souborů se nepodařil', e);
     }
   };
   useEffect(() => {
@@ -895,36 +903,26 @@ function App() {
           <input type="file" multiple accept={ACCEPT_AUDIO} className="hidden" ref={fileInputOpenRef} onChange={handleFileOpen} />
 
           <button
-            onClick={() => fileInputRef.current?.click()}
-            className={`flex-1 min-w-0 flex items-center justify-center py-2.5 rounded-md bg-slate-900 border border-slate-700 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-400 hover:shadow-[0_0_12px_rgba(1,218,246,0.2)] transition-all duration-300 text-xs font-bold uppercase ${videoSupported() ? 'gap-1.5 px-2 tracking-[0.08em]' : 'gap-2 px-3 tracking-[0.15em]'}`}
+            onClick={() => pickFiles(false)}
+            className={`flex-1 min-w-0 flex items-center justify-center py-2.5 rounded-md bg-slate-900 border border-slate-700 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-400 hover:shadow-[0_0_12px_rgba(1,218,246,0.2)] transition-all duration-300 text-xs font-bold uppercase gap-2 px-3 tracking-[0.15em]`}
           >
             <FolderPlus size={15} />
             Přidat
           </button>
 
           <button
-            onClick={() => fileInputOpenRef.current?.click()}
-            className={`flex-1 min-w-0 flex items-center justify-center py-2.5 rounded-md bg-gradient-to-r from-slate-800 to-slate-900 border border-cyan-500/30 text-cyan-400 hover:border-pink-500 hover:text-pink-400 hover:shadow-[0_0_15px_rgba(228,37,165,0.3)] transition-all duration-300 text-xs font-bold uppercase ${videoSupported() ? 'gap-1.5 px-2 tracking-[0.08em]' : 'gap-2 px-3 tracking-[0.2em]'}`}
+            onClick={() => pickFiles(true)}
+            className={`flex-1 min-w-0 flex items-center justify-center py-2.5 rounded-md bg-gradient-to-r from-slate-800 to-slate-900 border border-cyan-500/30 text-cyan-400 hover:border-pink-500 hover:text-pink-400 hover:shadow-[0_0_15px_rgba(228,37,165,0.3)] transition-all duration-300 text-xs font-bold uppercase gap-2 px-3 tracking-[0.2em]`}
           >
             <FolderOpen size={15} className="drop-shadow-[0_0_5px_currentColor]" />
             Otevřít
           </button>
 
-          {videoSupported() && (
-            <button
-              onClick={addVideos}
-              title="Přidat videa"
-              className="shrink-0 flex items-center justify-center px-2.5 rounded-md border border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-400 transition-all duration-300"
-            >
-              <Film size={16} />
-            </button>
-          )}
-
           <button
             onClick={() => setShowPlaylists((v) => !v)}
             title="Uložené playlisty"
             aria-pressed={showPlaylists}
-            className={`shrink-0 flex items-center justify-center ${videoSupported() ? 'px-2.5' : 'px-3'} rounded-md border transition-all duration-300 ${showPlaylists ? 'border-pink-500 text-pink-400 bg-pink-500/10' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-400'}`}
+            className={`shrink-0 flex items-center justify-center px-3 rounded-md border transition-all duration-300 ${showPlaylists ? 'border-pink-500 text-pink-400 bg-pink-500/10' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-400'}`}
           >
             <Library size={16} />
           </button>
@@ -933,7 +931,7 @@ function App() {
             onClick={() => setShowRadio((v) => !v)}
             title="Rádio"
             aria-pressed={showRadio}
-            className={`shrink-0 flex items-center justify-center ${videoSupported() ? 'px-2.5' : 'px-3'} rounded-md border transition-all duration-300 ${showRadio || radioOn ? 'border-pink-500 text-pink-400 bg-pink-500/10' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-400'}`}
+            className={`shrink-0 flex items-center justify-center px-3 rounded-md border transition-all duration-300 ${showRadio || radioOn ? 'border-pink-500 text-pink-400 bg-pink-500/10' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-400'}`}
           >
             <RadioIcon size={16} />
           </button>

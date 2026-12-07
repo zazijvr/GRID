@@ -34,6 +34,12 @@ async function readFiles(list: OpenedFile[]): Promise<MediaInput[]> {
   return files;
 }
 
+/** Tlačítka Přidat / Otevřít na počítači: systémové okno pro hudbu i videa; zrušení = prázdný seznam */
+export async function pickMedia(title: string): Promise<MediaInput[]> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return readFiles(await invoke<OpenedFile[]>('pick_media', { title }));
+}
+
 /** Zavolá onOpen se soubory ze startu i z dalších otevření; vrací odhlášení */
 export function watchOpenedFiles(onOpen: (files: MediaInput[]) => void): () => void {
   let stopped = false;

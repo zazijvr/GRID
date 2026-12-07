@@ -43,13 +43,6 @@ export function openVideo(path: string): Promise<MediaInfo> {
   return p;
 }
 
-/** Systémové okno pro výběr videí; zrušení = prázdný seznam */
-export async function pickVideos(): Promise<VideoInput[]> {
-  const { invoke } = await import('@tauri-apps/api/core');
-  const paths = await invoke<string[]>('pick_videos');
-  return paths.map(videoInput);
-}
-
 /**
  * Chromium (Windows WebView2) některé formáty určitě nepřehraje – rovnou převod, ať se nečeká na chybu.
  * WebKitGTK (Linux) přehrává přes GStreamer skoro vše – tam se nejdřív zkusí soubor přímo.
